@@ -8,6 +8,7 @@ use App\Models\Supplier;
 use App\Models\Unit;
 use App\Services\AccountingService;
 use App\Services\InventoryService;
+use App\Support\InventorySettings;
 use App\Services\ProductUnitConversionService;
 use App\Support\CompanyFeatures;
 use Illuminate\Support\Facades\DB;
@@ -378,8 +379,17 @@ $submitPurchase = function () {
     @php
         $canUpdateSellingPrice = $this->canUpdateSellingPrice();
         $stockBranchId = (int) ($branch_id ?: (auth()->user()->branch_id ?: Branch::where('code', 'MAIN')->value('id')));
-        $storeLocation = StockLocation::where('branch_id', $stockBranchId)->where('type', 'store')->first();
+        $warehouseEnabled = InventorySettings::warehouseEnabled();
         $inventory = app(InventoryService::class);
+        $stockLocation = $warehouseEnabled
+            ? StockLocation::where('branch_id', $stockBranchId)->where('type', 'store')->first()
+            : InventorySettings::receivingLocation($stockBranchId);
+        $purchasableProducts = filled($supplier_id)
+            ? Product::with(['purchaseUnit', 'unit', 'size'])->purchasable()->where('status', 'active')->orderBy('name')->get()
+            : collect();
+        $stockQuantities = $stockLocation
+            ? $inventory->getProductStocks($purchasableProducts->pluck('id')->all(), $stockLocation->id, $stockBranchId)
+            : [];
         $productSelectOptions = [
             'placeholder' => blank($supplier_id) ? 'Select supplier first' : 'Search or select product',
             'hasSearch' => true,
@@ -467,13 +477,8 @@ $submitPurchase = function () {
                                     >
                                         <option value="">{{ blank($supplier_id) ? 'Select supplier first' : 'Select product' }}</option>
                                         @if (filled($supplier_id))
-                                            @foreach (Product::with(['purchaseUnit', 'unit', 'size'])->purchasable()->where('status', 'active')->orderBy('name')->get() as $product)
-                                                @php
-                                                    $storeQty = $storeLocation
-                                                        ? $inventory->getProductStock($product->id, $storeLocation->id, $stockBranchId)
-                                                        : 0;
-                                                @endphp
-                                                <option value="{{ $product->id }}" @selected((string) ($item['product_id'] ?? '') === (string) $product->id)>{{ $product->displayNameWithSize() }} - Purchase: {{ $product->purchaseUnit?->short_name ?: $product->unit?->short_name }} - Store Qty: {{ \App\Support\NumberFormatter::quantity($storeQty) }} {{ $product->unit?->short_name }} / {{ $product->sku }}</option>
+                                            @foreach ($purchasableProducts as $product)
+                                                <option value="{{ $product->id }}" @selected((string) ($item['product_id'] ?? '') === (string) $product->id)>{{ $product->displayNameWithSize() }} - Purchase: {{ $product->purchaseUnit?->short_name ?: $product->unit?->short_name }} - {{ $warehouseEnabled ? 'Store Qty' : 'Stock Qty' }}: {{ \App\Support\NumberFormatter::quantity($stockQuantities[$product->id] ?? 0) }} {{ $product->unit?->short_name }} / {{ $product->sku }}</option>
                                             @endforeach
                                         @endif
                                     </select>

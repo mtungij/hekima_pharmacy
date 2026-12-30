@@ -349,6 +349,7 @@ $recentTransactions = computed(function (): Collection {
     [$from, $to] = $this->dateRange();
     $branchId = $this->activeBranchId();
     $warehouseEnabled = InventorySettings::warehouseEnabled();
+    $purchasesEnabled = InventorySettings::purchasesEnabled();
 
     $sales = auth()->user()->can('dashboard.sales_summary') ? AuthorizationScope::sales(Sale::query(), auth()->user())->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->latest()->limit(5)->get()->map(fn (Sale $sale) => [
         'type' => 'Sale',
@@ -396,7 +397,7 @@ $recentTransactions = computed(function (): Collection {
     ])->toBase() : collect();
 
     return $sales
-        ->merge($warehouseEnabled && auth()->user()->can('dashboard.purchase_summary') ? $purchases : collect())
+        ->merge($purchasesEnabled && auth()->user()->can('dashboard.purchase_summary') ? $purchases : collect())
         ->merge($warehouseEnabled && auth()->user()->can('dashboard.stock_summary') ? $transfers : collect())
         ->merge(auth()->user()->can('dashboard.expenses') ? $expenses : collect())
         ->merge(auth()->user()->can('dashboard.receivables') ? $customerPayments : collect())
@@ -440,6 +441,7 @@ $recentTransactions = computed(function (): Collection {
         $maxStock = $user->can('dashboard.stock_summary') ? max(1, $this->stockDistributionChart->max('quantity') ?: 1) : 1;
         $maxMonthly = $user->canAny(['dashboard.purchase_summary', 'dashboard.expenses']) ? max(1, $this->monthlyRevenueExpenseChart->map(fn ($row) => max($row['sales'], $row['purchases'], $row['expenses']))->max() ?: 1) : 1;
         $warehouseEnabled = \App\Support\InventorySettings::warehouseEnabled();
+        $purchasesEnabled = \App\Support\InventorySettings::purchasesEnabled();
         $settings = Setting::query()->first();
         $emailSettingsConfigured = filled($settings?->mail_host)
             && filled($settings?->mail_username)
@@ -517,7 +519,7 @@ $recentTransactions = computed(function (): Collection {
             ['label' => 'Wholesale Sales This Month', 'display_label' => __('dashboard.wholesale_sales_this_month'), 'value' => $formatMoney($salesByTypeForRange('wholesale', $monthStart, $monthEnd)), 'tone' => 'text-emerald-600', 'hint' => now()->locale(app()->getLocale())->translatedFormat('M Y'), 'url' => route('sales.index', ['status' => 'completed', 'sale_type' => 'wholesale', 'date_from' => $monthStart, 'date_to' => $monthEnd]), 'roles' => ['Admin', 'Manager', 'Accountant', 'Cashier']],
             ['label' => "Today's Profit", 'display_label' => __('dashboard.profit_today'), 'value' => $formatMoney($profitForRange($today, $today)), 'tone' => 'text-emerald-600', 'display_hint' => __('dashboard.profit_today_help'), 'url' => route('reports.profit-loss', ['date_from' => $today, 'date_to' => $today]), 'roles' => ['Admin', 'Manager', 'Accountant']],
             ['label' => 'Monthly Profit', 'display_label' => __('dashboard.monthly_profit'), 'value' => $formatMoney($profitForRange($monthStart, $monthEnd)), 'tone' => 'text-emerald-600', 'display_hint' => __('dashboard.monthly_profit_help'), 'url' => route('reports.profit-loss', ['date_from' => $monthStart, 'date_to' => $monthEnd]), 'roles' => ['Admin', 'Manager', 'Accountant']],
-            ...($warehouseEnabled && $user->can('dashboard.purchase_summary') ? [['label' => 'Pending Purchases', 'value' => number_format(Purchase::query()->whereIn('status', ['draft', 'ordered', 'partial'])->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->count()), 'tone' => 'text-amber-600', 'hint' => 'Purchases waiting for receiving', 'url' => route('purchases.index', ['status' => 'ordered']), 'roles' => ['Admin', 'Manager', 'Accountant', 'Store Keeper']]] : []),
+            ...($purchasesEnabled && $user->can('dashboard.purchase_summary') ? [['label' => 'Pending Purchases', 'value' => number_format(Purchase::query()->whereIn('status', ['draft', 'ordered', 'partial'])->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->count()), 'tone' => 'text-amber-600', 'hint' => 'Purchases waiting for receiving', 'url' => route('purchases.index', ['status' => 'ordered']), 'roles' => ['Admin', 'Manager', 'Accountant', 'Store Keeper']]] : []),
             ...($user->can('dashboard.stock_summary') ? [['label' => 'Stock Received Today', 'display_label' => __('dashboard.stock_received_today'), 'value' => $formatQuantity(app(\App\Services\FinancialReportService::class)->stockReceivedToday($branchId)), 'tone' => 'text-emerald-600', 'display_hint' => __('dashboard.stock_received_today_help'), 'url' => route('stock-movements.index', ['receipts_today' => 1, 'branch_id' => $branchId]), 'roles' => ['Admin', 'Manager', 'Accountant', 'Store Keeper']]] : []),
             ...(! $warehouseEnabled ? [['label' => 'Direct Stock In Today', 'value' => number_format(StockMovement::where('movement_type', 'direct_stock_in')->whereDate('movement_date', $today)->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->count()), 'tone' => 'text-cyan-600', 'hint' => 'Direct stock entries today', 'url' => route('direct-stock-in.index'), 'roles' => ['Admin', 'Manager', 'Store Keeper']]] : []),
             ...(! $warehouseEnabled ? [['label' => 'Products In Stock', 'value' => number_format(Product::query()->where('status', 'active')->whereHas('stockMovements', fn ($query) => $query->when($branchId, fn ($movementQuery) => $movementQuery->where('branch_id', $branchId)))->count()), 'tone' => 'text-emerald-600', 'hint' => 'Products with stock movement history', 'url' => route('dispensing-stock.index'), 'roles' => ['Admin', 'Manager', 'Store Keeper', 'Cashier']]] : []),
@@ -528,7 +530,7 @@ $recentTransactions = computed(function (): Collection {
             ['label' => 'Products Added Today', 'value' => number_format(Product::query()->whereDate('created_at', $today)->when($branchId, fn ($query) => $query->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $branchId)))->count()), 'tone' => 'text-cyan-600', 'hint' => 'Products created today', 'url' => route('products.index', ['created_from' => $today, 'created_to' => $today]), 'roles' => ['Admin', 'Manager', 'Store Keeper']],
             ...($warehouseEnabled ? [['label' => 'Stock Transfers Today', 'value' => number_format(StockTransfer::query()->whereDate('transfer_date', $today)->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->count()), 'tone' => 'text-cyan-600', 'hint' => 'Transfers created today', 'url' => route('stock-transfers.index', ['dateFrom' => $today, 'dateTo' => $today]), 'roles' => ['Admin', 'Manager', 'Store Keeper']]] : []),
             ['label' => 'Expenses Today', 'value' => $formatMoney(Expense::query()->whereDate('expense_date', $today)->when($branchId, fn ($query) => $query->where('branch_id', $branchId))->sum('amount')), 'tone' => 'text-red-600', 'hint' => 'Operating costs today', 'url' => route('expenses.index', ['date_from' => $today, 'date_to' => $today]), 'roles' => ['Admin', 'Manager', 'Accountant']],
-            ...($warehouseEnabled ? [['label' => 'Supplier Balances', 'value' => $formatMoney($supplierDebt), 'tone' => 'text-red-600', 'hint' => 'Outstanding supplier balances', 'url' => route('supplier-balances.index'), 'roles' => ['Admin', 'Manager', 'Accountant']]] : []),
+            ...($purchasesEnabled ? [['label' => 'Supplier Balances', 'value' => $formatMoney($supplierDebt), 'tone' => 'text-red-600', 'hint' => 'Outstanding supplier balances', 'url' => route('supplier-balances.index'), 'roles' => ['Admin', 'Manager', 'Accountant']]] : []),
             ['label' => 'Customer Deposits', 'value' => $formatMoney($customerDepositBalance), 'tone' => 'text-emerald-600', 'hint' => 'Available customer deposit balance', 'url' => route('admin.customer-deposits.index'), 'roles' => ['Admin', 'Manager', 'Accountant']],
             ...($emailSettingsConfigured ? [
                 ['label' => 'Purchase Orders Sent Today', 'value' => number_format(PurchaseEmailLog::where('status', 'sent')->whereDate('sent_at', today())->count()), 'tone' => 'text-emerald-600', 'hint' => 'Supplier PO emails delivered', 'url' => route('purchase-email-logs.index', ['statusFilter' => 'sent', 'dateFrom' => $today, 'dateTo' => $today]), 'roles' => ['Admin', 'Manager', 'Accountant']],

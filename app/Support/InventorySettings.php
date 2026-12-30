@@ -36,6 +36,14 @@ class InventorySettings
         return ! (bool) $setting->enable_warehouse && (bool) $setting->allow_direct_stock_in;
     }
 
+    /** Purchases are always available with a warehouse; without one they are opt-in and received into the Dispensing Area. */
+    public static function purchasesEnabled(): bool
+    {
+        $setting = self::current();
+
+        return (bool) $setting->enable_warehouse || (bool) $setting->allow_purchases_without_warehouse;
+    }
+
     public static function salesFromStoreAllowed(): bool
     {
         return self::warehouseEnabled() && (bool) self::current()->allow_sales_from_store;

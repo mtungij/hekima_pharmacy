@@ -18,6 +18,7 @@ state([
     'setting' => null,
     'enable_warehouse' => true,
     'allow_direct_stock_in' => true,
+    'allow_purchases_without_warehouse' => false,
     'allow_sales_from_store' => false,
     'inventory_mode' => 'multi_location',
     'allow_multiple_dispensing_locations' => false,
@@ -39,6 +40,7 @@ mount(function (InventoryService $inventory) {
 
     $this->enable_warehouse = (bool) $this->setting->enable_warehouse;
     $this->allow_direct_stock_in = (bool) $this->setting->allow_direct_stock_in;
+    $this->allow_purchases_without_warehouse = (bool) $this->setting->allow_purchases_without_warehouse;
     $this->allow_sales_from_store = (bool) $this->setting->allow_sales_from_store;
     $this->inventory_mode = $this->setting->inventory_mode ?: ((bool) $this->setting->enable_warehouse ? 'multi_location' : 'single_location');
     $this->allow_multiple_dispensing_locations = (bool) $this->setting->allow_multiple_dispensing_locations;
@@ -50,6 +52,7 @@ mount(function (InventoryService $inventory) {
 rules(fn () => [
     'enable_warehouse' => ['boolean'],
     'allow_direct_stock_in' => ['boolean'],
+    'allow_purchases_without_warehouse' => ['boolean'],
     'allow_sales_from_store' => ['boolean'],
     'inventory_mode' => ['required', Rule::in(['single_location', 'multi_location'])],
     'allow_multiple_dispensing_locations' => ['boolean'],
@@ -74,7 +77,14 @@ $save = function () {
         return;
     }
 
-    $validated['enable_warehouse'] = $validated['inventory_mode'] === 'multi_location';
+    if ($this->has_stock_movements) {
+        // The stock mode is locked, and older companies can have inventory_mode out of step with
+        // enable_warehouse. Never let saving another option switch the warehouse on or off.
+        $validated['enable_warehouse'] = (bool) $this->setting->enable_warehouse;
+        $validated['inventory_mode'] = $this->setting->inventory_mode ?: $validated['inventory_mode'];
+    } else {
+        $validated['enable_warehouse'] = $validated['inventory_mode'] === 'multi_location';
+    }
 
     if (! (bool) $validated['enable_warehouse']) {
         $validated['allow_direct_stock_in'] = true;
@@ -198,6 +208,14 @@ $save = function () {
                     <span class="mt-1 block text-xs text-slate-500">{{ $enable_warehouse ? 'Disabled in warehouse mode. Use purchases and receiving.' : 'Required in direct mode. Stock goes straight to Dispensing Area.' }}</span>
                 </span>
                 <input type="checkbox" wire:model="allow_direct_stock_in" class="h-5 w-5 rounded border-slate-300 text-cyan-500 focus:ring-cyan-500" disabled>
+            </label>
+
+            <label class="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800 {{ $enable_warehouse ? 'opacity-60' : '' }}">
+                <span>
+                    <span class="block text-sm font-black">Ruhusu Manunuzi (Purchases) bila Ghala Kuu</span>
+                    <span class="mt-1 block text-xs text-slate-500">{{ $enable_warehouse ? 'Purchases are always available in warehouse mode.' : 'Manunuzi na suppliers vitaonekana. Mzigo utapokelewa moja kwa moja Dispensing Area, na Direct Stock In itaendelea kufanya kazi.' }}</span>
+                </span>
+                <input type="checkbox" wire:model="allow_purchases_without_warehouse" class="h-5 w-5 rounded border-slate-300 text-cyan-500 focus:ring-cyan-500" @disabled($enable_warehouse)>
             </label>
 
             <label class="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800 {{ ! $enable_warehouse ? 'opacity-60' : '' }}">

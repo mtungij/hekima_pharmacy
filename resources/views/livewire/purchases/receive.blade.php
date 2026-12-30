@@ -75,6 +75,19 @@ $availableReceivingLocations = function () {
         ->filter(fn (StockLocation $location) => $location->isActive() && $location->can_receive_stock)
         ->values() ?? collect();
 
+    // Without a warehouse every receipt goes straight to the Dispensing Area.
+    if (! InventorySettings::warehouseEnabled()) {
+        $receiving = InventorySettings::receivingLocation($branchId);
+
+        if ($locations->contains('id', $receiving->id)) {
+            return collect([$receiving]);
+        }
+
+        return ! $user?->stockLocations()->exists() && app(InventoryService::class)->canUserReceiveIntoLocation($user, $receiving)
+            ? collect([$receiving])
+            : collect();
+    }
+
     if ($locations->isNotEmpty()) {
         return $locations;
     }

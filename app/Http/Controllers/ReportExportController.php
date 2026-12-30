@@ -11,7 +11,7 @@ class ReportExportController extends Controller
     public function __invoke(Request $request, string $report, string $format)
     {
         abort_unless(in_array($format, ['excel', 'pdf'], true), 404);
-        abort_if(! InventorySettings::warehouseEnabled() && in_array($report, ['purchases', 'suppliers'], true), 403);
+        abort_if(! InventorySettings::purchasesEnabled() && in_array($report, ['purchases', 'suppliers'], true), 403);
 
         $service = app(ReportExportService::class);
         $payload = $service->build('reports.'.$report, $request);
