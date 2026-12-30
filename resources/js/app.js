@@ -1,8 +1,6 @@
 // Chart.js is loaded on demand inside buildMartChart.
 import 'preline';
 
-window.Chart = Chart;
-
 window.buildMartThemeColor = () => getComputedStyle(document.documentElement).getPropertyValue('--build-theme').trim() || '#f97316';
 
 window.buildMartThemeColorAlpha = (alpha = 1) => {
