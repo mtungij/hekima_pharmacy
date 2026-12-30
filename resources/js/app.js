@@ -1,4 +1,4 @@
-import Chart from 'chart.js/auto';
+// Chart.js is loaded on demand inside buildMartChart.
 import 'preline';
 
 window.Chart = Chart;
@@ -19,10 +19,16 @@ window.buildMartThemeColorAlpha = (alpha = 1) => {
     return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 };
 
-window.buildMartChart = (canvas, config) => {
-    if (!canvas) {
-        return null;
-    }
+let buildMartChartModule = null;
+
+window.buildMartChart = async (canvas, config) => {
+    if (!canvas) return null;
+
+    const { default: Chart } = await (
+        buildMartChartModule ??= import('chart.js/auto')
+    );
+
+    if (!canvas.isConnected) return null;
 
     if (canvas._buildMartChart) {
         canvas._buildMartChart.destroy();

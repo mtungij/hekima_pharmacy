@@ -64,7 +64,6 @@
         };
 
         applyTheme(initialTheme);
-        persistTheme(initialTheme);
         document.addEventListener('livewire:navigated', () => applyTheme(preferredTheme()));
     })();
 </script>

@@ -266,12 +266,28 @@
         }
     };
 
-    const checkForUpdates = async () => {
-        await refreshBranding();
+    let lastUpdateCheck = 0;
+    let updateCheckPromise = null;
+
+    const checkForUpdates = async (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastUpdateCheck < 5 * 60 * 1000) return;
+        if (updateCheckPromise) return updateCheckPromise;
+
+        lastUpdateCheck = now;
+        updateCheckPromise = (async () => {
+            await refreshBranding();
+            try {
+                await workerRegistration?.update();
+            } catch (error) {
+                console.warn("PWA update check failed.", error);
+            }
+        })();
+
         try {
-            await workerRegistration?.update();
-        } catch (error) {
-            console.warn('PWA update check failed.', error);
+            await updateCheckPromise;
+        } finally {
+            updateCheckPromise = null;
         }
     };
 
