@@ -6,9 +6,9 @@ use App\Models\Company;
 use App\Models\CustomerAccount;
 use App\Models\Scopes\CompanyScope;
 use App\Models\User;
+use App\Support\TableColumns;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Schema;
 
 trait HasCompany
 {
@@ -17,7 +17,7 @@ trait HasCompany
         static::addGlobalScope(new CompanyScope);
 
         static::creating(function ($model): void {
-            if (! Schema::hasColumn($model->getTable(), 'company_id')) {
+            if (! TableColumns::has($model->getTable(), 'company_id')) {
                 return;
             }
 

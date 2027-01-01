@@ -186,13 +186,14 @@ class FinancialReportService
                 $ledgerBranchId = Auth::user()->branch_id;
             }
             $quantities = $inventory->getProductStocks($products->modelKeys(), $location->id, $ledgerBranchId);
+            $averageCosts = $inventory->getAverageCosts(array_keys(array_filter($quantities, fn (float $quantity): bool => $quantity > 0)), $location->id, $ledgerBranchId);
             foreach ($products as $product) {
                 $quantity = $quantities[$product->id] ?? 0;
                 if ($quantity <= 0) {
                     continue;
                 }
 
-                $averageCost = $inventory->getAverageCost($product->id, $location->id, $ledgerBranchId);
+                $averageCost = $averageCosts[$product->id] ?? 0.0;
                 $rows[] = [
                     'branch_id' => $location->branch_id,
                     'product_id' => $product->id,

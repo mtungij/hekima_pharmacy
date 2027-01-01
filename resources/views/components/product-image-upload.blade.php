@@ -33,7 +33,7 @@
             <label class="relative flex min-h-24 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-center transition hover:border-build-orange dark:border-slate-700 dark:bg-white/5">
                 <input
                     type="file"
-                    wire:model="image_upload"
+                    wire:model="image_upload" data-shrink-image
                     accept="image/jpeg,image/png,image/webp"
                     class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 >
@@ -43,11 +43,11 @@
 
             <div class="mt-3 flex flex-wrap gap-2">
                 <label class="erp-btn-secondary relative cursor-pointer overflow-hidden">
-                    <input type="file" wire:model="image_upload" accept="image/jpeg,image/png,image/webp" class="absolute inset-0 cursor-pointer opacity-0">
+                    <input type="file" wire:model="image_upload" data-shrink-image accept="image/jpeg,image/png,image/webp" class="absolute inset-0 cursor-pointer opacity-0">
                     {{ $hasCurrentImage || $previewUrl ? __('products.image.replace') : __('products.image.choose') }}
                 </label>
                 <label class="erp-btn-secondary relative cursor-pointer overflow-hidden">
-                    <input type="file" wire:model="image_upload" accept="image/*" capture="environment" class="absolute inset-0 cursor-pointer opacity-0">
+                    <input type="file" wire:model="image_upload" data-shrink-image accept="image/*" capture="environment" class="absolute inset-0 cursor-pointer opacity-0">
                     {{ __('products.image.take_photo') }}
                 </label>
                 @if ($previewUrl || $hasCurrentImage)

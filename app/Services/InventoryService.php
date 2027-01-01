@@ -135,6 +135,39 @@ class InventoryService
             ->all();
     }
 
+    /**
+     * Stock per product and location in one query, using the same sign rules as StockMovement::signedQuantity().
+     *
+     * @param  array<int, int>  $stockLocationIds
+     * @return array<int, array<int, float>> [product_id => [stock_location_id => quantity]]
+     */
+    public function getStockBalances(array $stockLocationIds, ?int $branchId = null): array
+    {
+        if ($stockLocationIds === []) {
+            return [];
+        }
+
+        $negativeTypePlaceholders = implode(',', array_fill(0, count(StockMovement::NEGATIVE_TYPES), '?'));
+        $balances = [];
+
+        StockMovement::query()
+            ->whereIn('stock_location_id', $stockLocationIds)
+            ->when($branchId !== null, fn ($query) => $query->where('branch_id', $branchId))
+            ->select(['product_id', 'stock_location_id'])
+            ->selectRaw(
+                "SUM(CASE WHEN COALESCE(quantity_in, 0) <> 0 OR COALESCE(quantity_out, 0) <> 0 THEN COALESCE(quantity_in, 0) - COALESCE(quantity_out, 0) WHEN movement_type IN ({$negativeTypePlaceholders}) THEN -quantity ELSE quantity END) as balance",
+                StockMovement::NEGATIVE_TYPES,
+            )
+            ->groupBy('product_id', 'stock_location_id')
+            ->toBase()
+            ->get()
+            ->each(function (object $row) use (&$balances): void {
+                $balances[(int) $row->product_id][(int) $row->stock_location_id] = (float) $row->balance;
+            });
+
+        return $balances;
+    }
+
     public function getProductTotalStock(int $productId, int $branchId): float
     {
         return (float) StockMovement::query()
@@ -187,6 +220,42 @@ class InventoryService
         $value = $incoming->sum(fn (StockMovement $movement) => (float) $movement->quantity * (float) $movement->unit_cost);
 
         return round($value / $quantity, 6);
+    }
+
+    /**
+     * getAverageCost() for many products of one location in a single query.
+     *
+     * @param  array<int, int>  $productIds
+     * @return array<int, float>
+     */
+    public function getAverageCosts(array $productIds, int $stockLocationId, ?int $branchId = null): array
+    {
+        if ($productIds === []) {
+            return [];
+        }
+
+        $companyId = $branchId === null
+            ? StockLocation::query()->whereKey($stockLocationId)->value('company_id')
+            : null;
+
+        return StockMovement::query()
+            ->whereIn('product_id', $productIds)
+            ->where('stock_location_id', $stockLocationId)
+            ->when($branchId !== null, fn ($query) => $query->where('branch_id', $branchId))
+            ->when($branchId === null && $companyId !== null, fn ($query) => $query->where('company_id', $companyId))
+            ->whereIn('movement_type', StockMovement::POSITIVE_TYPES)
+            ->whereNotNull('unit_cost')
+            ->select('product_id')
+            ->selectRaw('SUM(quantity) as total_quantity, SUM(quantity * unit_cost) as total_value')
+            ->groupBy('product_id')
+            ->toBase()
+            ->get()
+            ->mapWithKeys(fn (object $row): array => [
+                (int) $row->product_id => (float) $row->total_quantity > 0
+                    ? round((float) $row->total_value / (float) $row->total_quantity, 6)
+                    : 0.0,
+            ])
+            ->all();
     }
 
     public function getLocationAcquisitionCost(int $productId, int $stockLocationId, ?int $branchId = null): float

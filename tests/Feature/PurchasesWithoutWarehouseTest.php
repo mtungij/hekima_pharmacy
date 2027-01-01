@@ -9,6 +9,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\InventoryService;
+use App\Services\WhatsAppPurchaseNotificationService;
 use Database\Seeders\DatabaseSeeder;
 use Livewire\Volt\Volt;
 
@@ -101,4 +102,17 @@ test('an admin can turn on purchases without switching the locked warehouse mode
         ->and($setting->inventory_mode)->toBe('multi_location')
         ->and((int) $setting->default_stock_location_id)->toBe($this->dispensing->id)
         ->and(StockLocation::whereKey($this->dispensing->id)->value('status'))->toBe('active');
+});
+
+test('a failing order notification does not break saving the purchase', function () {
+    $this->mock(WhatsAppPurchaseNotificationService::class)
+        ->shouldReceive('queuePurchase')->once()->andThrow(new RuntimeException('PDF failed'));
+    $supplier = Supplier::create(['name' => 'Test Supplier', 'phone' => '0700000002', 'status' => 'active']);
+
+    $purchase = Purchase::create([
+        'branch_id' => $this->branch->id, 'supplier_id' => $supplier->id, 'reference_number' => 'PO-NOTIFY-1',
+        'purchase_date' => today(), 'status' => 'draft', 'total_amount' => 0, 'created_by' => $this->admin->id,
+    ]);
+
+    expect($purchase->fresh())->not->toBeNull();
 });

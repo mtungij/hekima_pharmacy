@@ -21,8 +21,6 @@
         </style>
         <x-theme-script />
 
-        <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=poppins:300,400,500,600,700&display=swap" rel="stylesheet" />
         <x-pwa-head />
 
         @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -369,7 +367,7 @@
 
                         <div class="relative shrink-0">
                             <button data-tour="profile-menu" class="flex items-center gap-2 rounded-xl border border-slate-200 p-1.5 pr-3 dark:border-slate-700" @click="profileOpen = !profileOpen">
-                                <img class="h-8 w-8 rounded-lg object-cover" src="{{ $user?->profile_photo ? asset('storage/'.$user->profile_photo) : 'https://ui-avatars.com/api/?name='.urlencode($user?->name ?? 'Admin').'&background=0d2e50&color=fff' }}" alt="{{ $user?->name ?? __('common.user') }}">
+                                <img class="h-8 w-8 rounded-lg object-cover" src="{{ $user?->profile_photo ? asset('storage/'.$user->profile_photo) : \App\Support\InitialsAvatar::dataUri($user?->name ?? 'Admin') }}" alt="{{ $user?->name ?? __('common.user') }}">
                                 <span class="hidden text-sm font-bold sm:block">{{ $user?->name ?? __('common.user') }}</span>
                             </button>
                             <div x-cloak x-show="profileOpen" x-transition @click.outside="profileOpen = false" class="absolute right-0 mt-3 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-soft dark:border-slate-700 dark:bg-navy-900">

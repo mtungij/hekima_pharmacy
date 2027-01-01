@@ -25,8 +25,6 @@
 
         <style>:root { --build-theme: {{ preg_match('/^#[0-9A-Fa-f]{6}$/', $themeColor) ? $themeColor : '#f97316' }}; }</style>
         <x-theme-script />
-        <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=poppins:300,400,500,600,700&display=swap" rel="stylesheet" />
         <x-pwa-head />
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @livewireStyles
@@ -141,7 +139,7 @@
                         </div>
                         <div class="relative">
                             <button data-tour="customer-profile" class="flex items-center gap-2 rounded-xl border border-slate-200 p-1.5 pr-3 dark:border-slate-700" @click="profileOpen = !profileOpen; notificationsOpen = false">
-                                <img class="h-8 w-8 rounded-lg" src="https://ui-avatars.com/api/?name={{ urlencode($customerAccount?->name ?? 'Customer') }}&background=0d2e50&color=fff" alt="">
+                                <img class="h-8 w-8 rounded-lg" src="{{ \App\Support\InitialsAvatar::dataUri($customerAccount?->name ?? 'Customer') }}" alt="">
                                 <span class="hidden text-sm font-bold sm:block">{{ $customerAccount?->name }}</span>
                             </button>
                             <div x-cloak x-show="profileOpen" x-transition @click.outside="profileOpen = false" class="absolute right-0 mt-3 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-soft dark:border-slate-700 dark:bg-navy-900">

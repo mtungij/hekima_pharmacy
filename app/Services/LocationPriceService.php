@@ -44,6 +44,39 @@ class LocationPriceService
         return $default === null ? null : (float) $default;
     }
 
+    /**
+     * priceFor() in the base unit for many products of one location, reading the overrides once.
+     *
+     * @param  iterable<Product>  $products
+     * @return array<int, ?float>
+     */
+    public function basePricesFor(iterable $products, StockLocation $location, string $mode): array
+    {
+        $column = match ($mode) {
+            'retail' => 'retail_price',
+            'wholesale' => 'wholesale_price',
+            default => throw new \InvalidArgumentException('Unknown price mode.'),
+        };
+        $products = collect($products);
+        $products->each(fn (Product $product) => $this->validateContext($product, $location, null));
+
+        $overrides = LocationPrice::query()
+            ->where('company_id', $location->company_id)
+            ->whereIn('product_id', $products->pluck('id'))
+            ->where('stock_location_id', $location->id)
+            ->where('unit_key', 0)
+            ->where('is_active', true)
+            ->get()
+            ->keyBy('product_id');
+
+        return $products->mapWithKeys(function (Product $product) use ($overrides, $column, $mode): array {
+            $price = $overrides->get($product->id)?->{$column}
+                ?? ($mode === 'wholesale' ? $product->wholesale_price : $product->selling_price);
+
+            return [$product->id => $price === null ? null : (float) $price];
+        })->all();
+    }
+
     /** @return array{price: ?float, source: ?string} */
     public function internalPriceFor(Product $product, ?StockLocation $location = null, ?ProductUnitConversion $conversion = null): array
     {

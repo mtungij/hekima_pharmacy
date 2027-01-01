@@ -98,7 +98,7 @@ $deleteUser = function (int $userId) {
                 <tr class="hover:bg-slate-50 dark:hover:bg-white/5">
                     <td class="px-4 py-3">
                         <div class="flex items-center gap-3">
-                            <img class="h-10 w-10 rounded-lg object-cover" src="{{ $user->profile_photo ? asset('storage/'.$user->profile_photo) : 'https://ui-avatars.com/api/?name='.urlencode($user->name).'&background=0d2e50&color=fff' }}" alt="{{ $user->name }}">
+                            <img class="h-10 w-10 rounded-lg object-cover" src="{{ $user->profile_photo ? asset('storage/'.$user->profile_photo) : \App\Support\InitialsAvatar::dataUri($user->name) }}" alt="{{ $user->name }}">
                             <div>
                                 <p class="font-black">{{ $user->name }}</p>
                                 <p class="text-xs text-slate-500">{{ $user->email }}</p>

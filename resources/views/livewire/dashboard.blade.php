@@ -19,11 +19,13 @@ use App\Models\StockMovement;
 use App\Models\StockTransfer;
 use App\Models\User;
 use App\Services\FinancialReportService;
+use App\Services\InventoryService;
 use App\Support\AuthorizationScope;
 use App\Support\InventorySettings;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 use function Livewire\Volt\computed;
@@ -89,28 +91,25 @@ $expenseQuery = function () {
         ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId));
 };
 
-$stockQuantityFor = function (int $productId, ?int $locationId = null): float {
-    $allowedLocationIds = AuthorizationScope::stockLocationIds(auth()->user());
-
-    return (float) StockMovement::query()
-        ->where('product_id', $productId)
-        ->whereIn('stock_location_id', $allowedLocationIds)
-        ->when($locationId, fn ($query) => $query->where('stock_location_id', $locationId))
-        ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
-        ->get()
-        ->sum(fn (StockMovement $movement) => $movement->signedQuantity());
-};
+/** Stock of every product in the locations this user may see: [product_id => [stock_location_id => quantity]]. */
+$stockBalances = computed(fn (): array => app(InventoryService::class)->getStockBalances(
+    AuthorizationScope::stockLocationIds(auth()->user())->all(),
+    $this->activeBranchId(),
+));
 
 $stockItemsByLocationType = function (string $type): int {
-    $locations = StockLocation::query()
+    $locationIds = StockLocation::query()
         ->where('type', $type)
         ->whereIn('id', AuthorizationScope::stockLocationIds(auth()->user()))
         ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
-        ->pluck('id');
+        ->pluck('id')
+        ->flip()
+        ->all();
+    $balances = $this->stockBalances;
 
     return Product::query()
-        ->get()
-        ->filter(fn (Product $product) => $locations->sum(fn (int $locationId) => $this->stockQuantityFor($product->id, $locationId)) > 0)
+        ->pluck('id')
+        ->filter(fn (int $productId): bool => array_sum(array_intersect_key($balances[$productId] ?? [], $locationIds)) > 0)
         ->count();
 };
 
@@ -156,8 +155,7 @@ $totalProfit = computed(function (): float {
 
     return (float) SaleItem::query()
         ->whereHas('sale', fn ($query) => $this->completedSalesQuery()->whereColumn('sales.id', 'sale_items.sale_id'))
-        ->get()
-        ->sum(fn (SaleItem $item) => (float) $item->line_total - ((float) $item->quantity * (float) $item->unit_cost));
+        ->sum(DB::raw('line_total - (quantity * COALESCE(unit_cost, 0))'));
 });
 
 $totalPurchases = computed(fn (): float => auth()->user()->can('dashboard.purchase_summary') ? (float) $this->purchaseQuery()->sum('total_amount') : 0.0);
@@ -173,20 +171,23 @@ $productStockRows = computed(function (): Collection {
         return collect();
     }
 
+    $balances = $this->stockBalances;
+    $visibleLocations = StockLocation::query()
+        ->whereIn('id', AuthorizationScope::stockLocationIds(auth()->user()))
+        ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
+        ->get();
+
     return Product::query()
         ->with('category')
         ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $branchId)))
         ->orderBy('name')
         ->get()
-        ->map(function (Product $product) {
-            $stock = $this->stockQuantityFor($product->id);
-            $locations = StockLocation::query()
-                ->whereIn('id', AuthorizationScope::stockLocationIds(auth()->user()))
-                ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
-                ->get()
+        ->map(function (Product $product) use ($balances, $visibleLocations) {
+            $stock = (float) array_sum($balances[$product->id] ?? []);
+            $locations = $visibleLocations
                 ->map(fn (StockLocation $location) => [
                     'name' => $location->name,
-                    'quantity' => $this->stockQuantityFor($product->id, $location->id),
+                    'quantity' => $balances[$product->id][$location->id] ?? 0.0,
                 ])
                 ->filter(fn (array $row) => $row['quantity'] > 0)
                 ->values();
@@ -227,30 +228,33 @@ $salesTrendChart = computed(function (): Collection {
     $period = collect(CarbonPeriod::create(today()->subDays(6), today()))
         ->mapWithKeys(fn ($date) => [$date->toDateString() => ['date' => $date->locale(app()->getLocale())->translatedFormat('M d'), 'sales' => 0.0, 'profit' => 0.0]]);
 
-    $sales = AuthorizationScope::sales(Sale::query(), auth()->user())
+    $trendSales = fn () => AuthorizationScope::sales(Sale::query(), auth()->user())
         ->where('status', 'completed')
         ->whereBetween('sale_date', [today()->subDays(6)->toDateString(), today()->toDateString()])
-        ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
-        ->with('items')
-        ->get();
+        ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId));
 
-    foreach ($sales as $sale) {
-        $key = $sale->sale_date->toDateString();
+    $salesByDay = $trendSales()
+        ->selectRaw('DATE(sale_date) as day, SUM(total_amount) as total')
+        ->groupBy('day')
+        ->toBase()
+        ->pluck('total', 'day');
+    $profitByDay = auth()->user()->can('dashboard.profit')
+        ? SaleItem::query()
+            ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+            ->whereIn('sales.id', $trendSales()->select('id'))
+            ->selectRaw('DATE(sales.sale_date) as day, SUM(sale_items.line_total - (sale_items.quantity * COALESCE(sale_items.unit_cost, 0))) as profit')
+            ->groupBy('day')
+            ->toBase()
+            ->pluck('profit', 'day')
+        : collect();
 
-        if (! $period->has($key)) {
-            continue;
-        }
-
-        $row = $period->get($key);
-        $row['sales'] += (float) $sale->total_amount;
-        if (auth()->user()->can('dashboard.profit')) {
-            $row['profit'] += $sale->items->sum(fn (SaleItem $item) => (float) $item->line_total - ((float) $item->quantity * (float) $item->unit_cost));
-        }
-
-        $period->put($key, $row);
-    }
-
-    return $period->values();
+    return $period
+        ->map(fn (array $row, string $day): array => [
+            ...$row,
+            'sales' => (float) ($salesByDay[$day] ?? 0),
+            'profit' => (float) ($profitByDay[$day] ?? 0),
+        ])
+        ->values();
 });
 
 $salesByCategoryChart = computed(function (): Collection {
@@ -277,19 +281,23 @@ $stockDistributionChart = computed(function (): Collection {
         return collect();
     }
 
-    return StockLocation::query()
+    $locations = StockLocation::query()
         ->whereIn('id', AuthorizationScope::stockLocationIds(auth()->user()))
         ->when($this->activeBranchId(), fn ($query, $branchId) => $query->where('branch_id', $branchId))
         ->orderBy('type')
-        ->get()
-        ->map(fn (StockLocation $location) => [
-            'name' => $location->name,
-            'type' => $location->type,
-            'quantity' => (float) StockMovement::query()
-                ->where('stock_location_id', $location->id)
-                ->get()
-                ->sum(fn (StockMovement $movement) => $movement->signedQuantity()),
-        ]);
+        ->get();
+    $quantities = [];
+    foreach (app(InventoryService::class)->getStockBalances($locations->modelKeys()) as $byLocation) {
+        foreach ($byLocation as $locationId => $quantity) {
+            $quantities[$locationId] = ($quantities[$locationId] ?? 0.0) + $quantity;
+        }
+    }
+
+    return $locations->map(fn (StockLocation $location) => [
+        'name' => $location->name,
+        'type' => $location->type,
+        'quantity' => $quantities[$location->id] ?? 0.0,
+    ]);
 });
 
 $monthlyRevenueExpenseChart = computed(function (): Collection {
@@ -459,8 +467,7 @@ $recentTransactions = computed(function (): Collection {
                     ->whereBetween('sale_date', [$from, $to])
                     ->whereIn('id', AuthorizationScope::sales(Sale::query()->select('id'), $user))
                     ->when($branchId, fn ($saleQuery) => $saleQuery->where('branch_id', $branchId)))
-                ->get()
-                ->sum(fn (SaleItem $item) => (float) $item->line_total - ((float) $item->quantity * (float) $item->unit_cost));
+                ->sum(DB::raw('line_total - (quantity * COALESCE(unit_cost, 0))'));
         };
         $salesByTypeForRange = function (string $type, string $from, string $to) use ($branchId, $user): float {
             return (float) SaleItem::query()

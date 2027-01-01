@@ -4,17 +4,17 @@ namespace App\Models\Scopes;
 
 use App\Models\CustomerAccount;
 use App\Models\User;
+use App\Support\TableColumns;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Scope;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Schema;
 
 class CompanyScope implements Scope
 {
     public function apply(Builder $builder, Model $model): void
     {
-        if (! Schema::hasColumn($model->getTable(), 'company_id')) {
+        if (! TableColumns::has($model->getTable(), 'company_id')) {
             return;
         }
 

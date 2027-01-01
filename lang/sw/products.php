@@ -13,7 +13,7 @@ return [
         'no_image' => 'Hakuna Picha',
         'uploading' => 'Inapakia…',
         'drop_or_browse' => 'Dondosha picha hapa au bofya kuchagua',
-        'help' => 'JPG, PNG au WebP, hadi MB 2.',
+        'help' => 'JPG, PNG au WebP. Picha kubwa hupunguzwa kiotomatiki.',
     ],
     'inventory_source' => [
         'label' => 'Chanzo cha Stock',

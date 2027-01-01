@@ -530,6 +530,73 @@ const initializeImageCropUploads = () => {
     });
 };
 
+// Phone photos are usually larger than the 2 MB upload limit. Shrink them in the browser
+// before Livewire sees the change event; the server resizes to 1200px anyway.
+const SHRINK_MAX_BYTES = 1.5 * 1024 * 1024;
+const SHRINK_MAX_DIMENSION = 1600;
+const SHRINK_PASS_THROUGH_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const shrinkImage = async (file) => {
+    const url = URL.createObjectURL(file);
+
+    try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+
+        const scale = Math.min(1, SHRINK_MAX_DIMENSION / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+
+        return blob ? new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }) : file;
+    } catch {
+        // Not decodable here: send the original and let server validation explain why.
+        return file;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+};
+
+document.addEventListener('change', async (event) => {
+    const input = event.target;
+
+    if (!(input instanceof HTMLInputElement) || !input.matches('input[type="file"][data-shrink-image]')) {
+        return;
+    }
+
+    if (input.dataset.shrunk === '1') {
+        delete input.dataset.shrunk;
+
+        return;
+    }
+
+    const file = input.files?.[0];
+
+    if (!file || (file.size <= SHRINK_MAX_BYTES && SHRINK_PASS_THROUGH_TYPES.includes(file.type))) {
+        return;
+    }
+
+    event.stopImmediatePropagation();
+
+    const shrunk = await shrinkImage(file);
+
+    if (shrunk !== file) {
+        const transfer = new DataTransfer();
+        transfer.items.add(shrunk);
+        input.files = transfer.files;
+    }
+
+    input.dataset.shrunk = '1';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}, true);
+
 document.addEventListener('DOMContentLoaded', initializePreline);
 document.addEventListener('livewire:navigated', initializePreline);
 document.addEventListener('open-modal', () => window.setTimeout(initializePreline, 50));
@@ -540,9 +607,13 @@ document.addEventListener('livewire:navigated', initializeImageCropUploads);
 document.addEventListener('livewire:init', () => {
     initializePreline();
     initializeImageCropUploads();
-    Livewire.hook('morph.updated', initializeMoneyInputs);
-    Livewire.hook('morph.updated', initializePreline);
-    Livewire.hook('morph.updated', initializeImageCropUploads);
+    // These scan the whole document, so run them once per update, not once per
+    // updated element ('morph.updated'), which froze typing on large pages.
+    Livewire.hook('morphed', () => {
+        initializeMoneyInputs();
+        initializePreline();
+        initializeImageCropUploads();
+    });
 });
 document.addEventListener('livewire:initialized', initializeMoneyInputs);
 document.addEventListener('livewire:initialized', initializePreline);

@@ -51,7 +51,7 @@ $suspend = function () {
     <div class="grid gap-6 lg:grid-cols-3">
         <x-card class="lg:col-span-1">
             <div class="text-center">
-                <img class="mx-auto h-20 w-20 rounded-2xl" src="https://ui-avatars.com/api/?name={{ urlencode($account->name) }}&background=0d2e50&color=fff" alt="">
+                <img class="mx-auto h-20 w-20 rounded-2xl" src="{{ \App\Support\InitialsAvatar::dataUri($account->name) }}" alt="">
                 <h2 class="mt-4 text-xl font-black">{{ $account->name }}</h2>
                 <p class="text-sm text-slate-500">{{ $account->login_phone ?: $account->phone }}</p>
                 <span class="mt-3 inline-flex rounded-full px-3 py-1 text-xs font-black {{ $account->status === 'active' ? 'bg-emerald-100 text-emerald-700' : ($account->status === 'suspended' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700') }}">{{ str($account->status)->title() }}</span>

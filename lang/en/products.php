@@ -13,7 +13,7 @@ return [
         'no_image' => 'No Image',
         'uploading' => 'Uploading…',
         'drop_or_browse' => 'Drop image here or click to browse',
-        'help' => 'JPG, PNG or WebP, up to 2 MB.',
+        'help' => 'JPG, PNG or WebP. Large photos are shrunk automatically.',
     ],
     'inventory_source' => [
         'label' => 'Inventory Source',

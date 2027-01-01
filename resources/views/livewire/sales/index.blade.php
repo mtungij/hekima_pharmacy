@@ -87,9 +87,9 @@ mount(function () {
             ->get();
         $exportParams = compact('search', 'status', 'payment_status', 'sale_type', 'stock_location_id', 'customer_id', 'product_id', 'category_id', 'cashier_id', 'branch_id', 'payment_method', 'view', 'date_from', 'date_to');
 
+        $itemRelations = ['sale.customer', 'sale.soldBy', 'sale.createdBy', 'sale.payments', 'sale.branch', 'product.unit', 'product.category', 'product.size', 'sellingUnit', 'stockLocation'];
         $itemQuery = function () use ($search, $sale_type, $stock_location_id, $customer_id, $product_id, $category_id, $cashier_id, $branch_id, $payment_method, $date_from, $date_to, $assignedLocationIds) {
             return SaleItem::query()
-                ->with(['sale.customer', 'sale.soldBy', 'sale.createdBy', 'sale.payments', 'sale.branch', 'product.unit', 'product.category', 'product.size', 'sellingUnit', 'stockLocation'])
                 ->whereHas('sale', function ($query) use ($customer_id, $cashier_id, $branch_id, $payment_method, $date_from, $date_to) {
                     AuthorizationScope::sales($query, auth()->user())
                         ->where('status', 'completed')
@@ -202,41 +202,30 @@ mount(function () {
 
     @if ($isItemView)
         @php
-            $summaryItems = $itemQuery()->get();
-            $invoiceRows = $summaryItems
-                ->groupBy('sale_id')
-                ->map(function ($items) use ($lineCost, $lineProfit, $customerLabel, $cashierLabel, $paymentLabel, $saleTypeLabel) {
-                    $sale = $items->first()->sale;
-                    $saleTypes = $items->pluck('sale_type')->filter()->unique()->values();
-                    $stockSources = $items->map(fn ($item) => $item->sold_from_label ?: ($item->stockLocation ? InventorySettings::stockLocationLabel($item->stockLocation) : '-'))->filter()->unique()->values();
-                    $paymentMethods = $sale?->payments?->pluck('payment_method')->filter()->unique()->values() ?? collect();
-
-                    return [
-                        'sale' => $sale,
-                        'items' => $items->values(),
-                        'customer' => $customerLabel($sale?->customer),
-                        'cashier' => $cashierLabel($sale),
-                        'total_quantity' => $items->sum('quantity'),
-                        'cost' => $items->sum(fn ($item) => $lineCost($item)),
-                        'sales' => (float) $items->sum('line_total'),
-                        'profit' => (float) $items->sum(fn ($item) => $lineProfit($item)),
-                        'sale_type' => $saleTypes->count() > 1 ? __('messages.sales_items.mixed') : $saleTypeLabel((string) ($saleTypes->first() ?: 'retail')),
-                        'payment_method' => $sale?->payment_status === 'partial' ? __('messages.sales_items.partial') : ($paymentMethods->count() > 1 ? __('messages.sales_items.mixed') : ($paymentMethods->isEmpty() ? '-' : $paymentLabel((string) $paymentMethods->first()))),
-                        'stock_source' => $stockSources->count() > 1 ? __('messages.sales_items.mixed_locations') : (string) ($stockSources->first() ?: '-'),
-                    ];
-                })
-                ->sortByDesc(fn ($row) => $row['sale']?->created_at)
-                ->values();
-            $filteredSaleIds = $invoiceRows->pluck('sale.id')->filter()->unique()->values();
+            // Totals cover every matching row, so the database adds them up; only the rows being shown are loaded.
+            $totals = $itemQuery()
+                ->selectRaw('COUNT(*) as item_count, COUNT(DISTINCT sale_id) as invoice_count')
+                ->selectRaw('SUM(line_total) as sales, SUM(quantity) as quantity')
+                ->selectRaw('SUM(CASE WHEN base_unit_cost IS NOT NULL THEN COALESCE(base_quantity, 0) * base_unit_cost ELSE quantity * COALESCE(unit_cost, 0) END) as cost')
+                ->toBase()
+                ->first();
+            $totalSales = (float) $totals->sales;
+            $totalCost = $canViewProfit ? (float) $totals->cost : 0.0;
+            $customerCounts = Sale::query()
+                ->whereIn('id', $itemQuery()->select('sale_id'))
+                ->selectRaw('COUNT(DISTINCT customer_id) as named, COALESCE(MAX(customer_id IS NULL), 0) as walk_in')
+                ->toBase()
+                ->first();
+            $saleCreatedAt = Sale::withoutGlobalScopes()->select('created_at')->whereColumn('sales.id', 'sale_items.sale_id');
             $summary = [
-                ['key' => 'total-sales', 'label' => $t('total_sales'), 'value' => $money($invoiceRows->sum('sales')), 'tone' => 'text-emerald-600'],
+                ['key' => 'total-sales', 'label' => $t('total_sales'), 'value' => $money($totalSales), 'tone' => 'text-emerald-600'],
                 ...($canViewProfit ? [
-                    ['key' => 'total-cost', 'label' => $t('total_cost'), 'value' => $money($invoiceRows->sum('cost')), 'tone' => 'text-red-600'],
-                    ['key' => 'total-profit', 'label' => $t('total_profit'), 'value' => $money($invoiceRows->sum('profit')), 'tone' => 'text-cyan-600'],
+                    ['key' => 'total-cost', 'label' => $t('total_cost'), 'value' => $money($totalCost), 'tone' => 'text-red-600'],
+                    ['key' => 'total-profit', 'label' => $t('total_profit'), 'value' => $money($totalSales - $totalCost), 'tone' => 'text-cyan-600'],
                 ] : []),
-                ['key' => 'total-invoices', 'label' => $t('total_invoices'), 'value' => number_format($invoiceRows->count()), 'tone' => 'text-navy-900 dark:text-white'],
-                ['key' => 'total-customers', 'label' => $t('total_customers'), 'value' => number_format($invoiceRows->pluck('sale.customer_id')->filter()->unique()->count() + ($invoiceRows->contains(fn ($row) => blank($row['sale']?->customer_id)) ? 1 : 0)), 'tone' => 'text-navy-900 dark:text-white'],
-                ['key' => 'total-products-sold', 'label' => $t('total_products_sold'), 'value' => $quantity($invoiceRows->sum('total_quantity')), 'tone' => 'text-navy-900 dark:text-white'],
+                ['key' => 'total-invoices', 'label' => $t('total_invoices'), 'value' => number_format($totals->invoice_count), 'tone' => 'text-navy-900 dark:text-white'],
+                ['key' => 'total-customers', 'label' => $t('total_customers'), 'value' => number_format($customerCounts->named + $customerCounts->walk_in), 'tone' => 'text-navy-900 dark:text-white'],
+                ['key' => 'total-products-sold', 'label' => $t('total_products_sold'), 'value' => $quantity($totals->quantity), 'tone' => 'text-navy-900 dark:text-white'],
             ];
         @endphp
 
@@ -252,7 +241,7 @@ mount(function () {
         @if ($view === 'items')
             @php
                 $page = LengthAwarePaginator::resolveCurrentPage();
-                $itemRows = new LengthAwarePaginator($summaryItems->sortByDesc(fn ($item) => $item->sale?->created_at)->forPage($page, 25)->values(), $summaryItems->count(), 25, $page, ['path' => request()->url(), 'query' => request()->query()]);
+                $itemRows = new LengthAwarePaginator($itemQuery()->with($itemRelations)->orderByDesc($saleCreatedAt)->orderBy('id')->forPage($page, 25)->get(), (int) $totals->item_count, 25, $page, ['path' => request()->url(), 'query' => request()->query()]);
             @endphp
             <x-card class="mt-6">
                 <div class="max-w-full overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900" data-item-report-scroll>
@@ -312,7 +301,38 @@ mount(function () {
         @elseif ($view === 'sales')
             @php
                 $page = LengthAwarePaginator::resolveCurrentPage();
-                $invoices = new LengthAwarePaginator($invoiceRows->forPage($page, 15)->values(), $invoiceRows->count(), 15, $page, ['path' => request()->url(), 'query' => request()->query()]);
+                $pageSaleIds = $itemQuery()
+                    ->select('sale_id')
+                    ->selectRaw('MIN(id) as first_item_id')
+                    ->groupBy('sale_id')
+                    ->orderByDesc($saleCreatedAt)
+                    ->orderBy('first_item_id')
+                    ->forPage($page, 15)
+                    ->toBase()
+                    ->pluck('sale_id');
+                $pageItems = $itemQuery()->with($itemRelations)->whereIn('sale_id', $pageSaleIds)->orderBy('id')->get()->groupBy('sale_id');
+                $pageGroups = $pageSaleIds->map(fn ($saleId) => $pageItems->get($saleId))->filter()->values();
+                $invoiceRows = $pageGroups->map(function ($items) use ($lineCost, $lineProfit, $customerLabel, $cashierLabel, $paymentLabel, $saleTypeLabel) {
+                    $sale = $items->first()->sale;
+                    $saleTypes = $items->pluck('sale_type')->filter()->unique()->values();
+                    $stockSources = $items->map(fn ($item) => $item->sold_from_label ?: ($item->stockLocation ? InventorySettings::stockLocationLabel($item->stockLocation) : '-'))->filter()->unique()->values();
+                    $paymentMethods = $sale?->payments?->pluck('payment_method')->filter()->unique()->values() ?? collect();
+
+                    return [
+                        'sale' => $sale,
+                        'items' => $items->values(),
+                        'customer' => $customerLabel($sale?->customer),
+                        'cashier' => $cashierLabel($sale),
+                        'total_quantity' => $items->sum('quantity'),
+                        'cost' => $items->sum(fn ($item) => $lineCost($item)),
+                        'sales' => (float) $items->sum('line_total'),
+                        'profit' => (float) $items->sum(fn ($item) => $lineProfit($item)),
+                        'sale_type' => $saleTypes->count() > 1 ? __('messages.sales_items.mixed') : $saleTypeLabel((string) ($saleTypes->first() ?: 'retail')),
+                        'payment_method' => $sale?->payment_status === 'partial' ? __('messages.sales_items.partial') : ($paymentMethods->count() > 1 ? __('messages.sales_items.mixed') : ($paymentMethods->isEmpty() ? '-' : $paymentLabel((string) $paymentMethods->first()))),
+                        'stock_source' => $stockSources->count() > 1 ? __('messages.sales_items.mixed_locations') : (string) ($stockSources->first() ?: '-'),
+                    ];
+                });
+                $invoices = new LengthAwarePaginator($invoiceRows, (int) $totals->invoice_count, 15, $page, ['path' => request()->url(), 'query' => request()->query()]);
             @endphp
             <x-card class="mt-6" x-data="{ openInvoice: null, productInvoice: null }">
                 <x-table>
@@ -459,6 +479,14 @@ mount(function () {
             </x-card>
         @else
             @php
+                $summaryItems = $itemQuery()
+                    ->with(match ($view) {
+                        'product' => ['product.size'],
+                        'customer' => ['sale.customer'],
+                        'cashier' => ['sale.soldBy', 'sale.createdBy'],
+                        default => ['stockLocation'],
+                    })
+                    ->get();
                 $groupRows = match ($view) {
                     'product' => $summaryItems->groupBy('product_id')->map(fn ($items) => [
                         'label' => $items->first()->product?->displayNameWithSize(),

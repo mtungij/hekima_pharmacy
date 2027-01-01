@@ -11,6 +11,7 @@ use App\Support\InventorySettings;
 use App\Support\UiText;
 use Illuminate\Validation\ValidationException;
 
+use function Livewire\Volt\computed;
 use function Livewire\Volt\layout;
 use function Livewire\Volt\mount;
 use function Livewire\Volt\state;
@@ -51,6 +52,7 @@ state([
     'payment_amount_manually_edited' => false,
     'submission_token' => '',
     'processing' => false,
+    'customer_options_version' => '',
 ]);
 
 mount(function (InventoryService $inventory) {
@@ -89,7 +91,9 @@ $updatedDiscountMode = function ($mode) {
 $updatedOrderDiscountValue = fn () => $this->syncDefaultPaymentAmount();
 $updatedOrderDiscountType = fn () => $this->syncDefaultPaymentAmount();
 
-$allowedSaleLocations = fn () => collect(InventorySettings::allowedSaleLocationsForUser(auth()->user(), (int) $this->branch_id));
+// Read once per request; the product grid asks for it several times per product.
+$saleLocations = computed(fn () => collect(InventorySettings::allowedSaleLocationsForUser(auth()->user(), (int) $this->branch_id)));
+$allowedSaleLocations = fn () => $this->saleLocations;
 
 $currentSaleLocation = function () {
     $locations = $this->allowedSaleLocations();
@@ -145,6 +149,23 @@ $updatedSaleType = function () {
     }
 
     $this->syncDefaultPaymentAmount();
+};
+
+// The customer list can hold thousands of rows. Return it only when it differs from what
+// the browser already has; otherwise null, and the wire:ignore wrapper keeps its options.
+$changedCustomerOptions = function () {
+    $query = Customer::where('status', 'active')
+        ->where(fn ($query) => $query->where('is_system_customer', false)->orWhereNull('is_system_customer'));
+    $stats = (clone $query)->toBase()->selectRaw('COUNT(*) as total, MAX(id) as last_id, MAX(updated_at) as last_update')->first();
+    $version = md5(json_encode($stats));
+
+    if ($version === $this->customer_options_version) {
+        return null;
+    }
+
+    $this->customer_options_version = $version;
+
+    return $query->orderBy('name')->get(['id', 'name', 'customer_type']);
 };
 
 $resetQuickCustomerForm = function () {
@@ -258,15 +279,17 @@ $updatedCart = function ($value = null, $key = null) {
     }
 };
 
-$locationBalancesForProduct = function (int $productId) {
+$locationBalancesForProduct = function (int $productId, ?array $stocks = null) {
     $preferredId = filled($this->stock_location_id) ? (int) $this->stock_location_id : null;
 
     return $this->allowedSaleLocations()
-        ->map(function (StockLocation $location) use ($productId): array {
+        ->map(function (StockLocation $location) use ($productId, $stocks): array {
             return [
                 'id' => $location->id,
                 'name' => InventorySettings::stockLocationLabel($location),
-                'stock' => app(InventoryService::class)->getProductStock($productId, $location->id, (int) $this->branch_id),
+                'stock' => $stocks === null
+                    ? app(InventoryService::class)->getProductStock($productId, $location->id, (int) $this->branch_id)
+                    : (float) ($stocks[$location->id][$productId] ?? 0),
             ];
         })
         ->sortBy(fn (array $row): array => [$row['id'] === $preferredId ? 0 : 1, $row['name']])
@@ -806,6 +829,13 @@ $completeSale = function (InventoryService $inventory) {
                         ->take(24)
                         ->get()
                     : collect();
+                $gridStocks = [];
+                $gridPrices = [];
+                foreach ($allowedLocations as $location) {
+                    $gridStocks[$location->id] = app(\App\Services\InventoryService::class)->getProductStocks($products->pluck('id')->all(), $location->id, (int) $branch_id);
+                    $gridPrices[$location->id] = app(LocationPriceService::class)->basePricesFor($products, $location, $sale_type);
+                }
+                $selectedPriceLocation = $selectedSaleLocation;
             @endphp
             @unless ($locationReady)
                 <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
@@ -815,14 +845,12 @@ $completeSale = function (InventoryService $inventory) {
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 @foreach ($products as $product)
                     @php
-                        $displayPrice = ($selectedPriceLocation = $this->currentSaleLocation())
-                            ? app(LocationPriceService::class)->priceFor($product, $selectedPriceLocation, $sale_type)
-                            : null;
+                        $displayPrice = $selectedPriceLocation ? $gridPrices[$selectedPriceLocation->id][$product->id] : null;
                         $supportsFractionalSales = $product->allowsDecimalQuantities();
                         $sellingUnitLabel = $product->sellingUnit?->short_name ?: $product->unit?->short_name;
                         $baseUnitLabel = $product->unit?->short_name;
                         $conversionFactor = $product->saleConversionFactor();
-                        $locationBalances = $this->locationBalancesForProduct($product->id);
+                        $locationBalances = $this->locationBalancesForProduct($product->id, $gridStocks);
                         $showsBaseStock = $product->usesUnitConversion() && $baseUnitLabel && ($sellingUnitLabel !== $baseUnitLabel || abs($conversionFactor - 1) > 0.0001);
                         $productInitials = \App\Support\ProductAvatar::wordInitials($product->name);
                     @endphp
@@ -868,10 +896,7 @@ $completeSale = function (InventoryService $inventory) {
                             @forelse($locationBalances as $balance)
                                 @php
                                     $sellingStock = $balance['stock'] * $conversionFactor;
-                                    $rowLocation = $this->allowedSaleLocations()->firstWhere('id', (int) $balance['id']);
-                                    $rowPrice = $rowLocation
-                                        ? app(LocationPriceService::class)->priceFor($product, $rowLocation, $sale_type)
-                                        : null;
+                                    $rowPrice = $gridPrices[$balance['id']][$product->id] ?? null;
                                     $stockStateClasses = $balance['stock'] <= 0
                                         ? 'bg-[#FEE2E2] text-[#DC2626]'
                                         : ($balance['stock'] <= (float) $product->reorder_level
@@ -920,12 +945,15 @@ $completeSale = function (InventoryService $inventory) {
         <x-card title="Cart & Payment" class="xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto">
             <div class="space-y-3">
                 <div class="flex gap-2">
-                    <select wire:model="customer_id" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-navy-950">
-                        <option value="">{{ $t('Walk-in Customer') }}</option>
-                        @foreach (Customer::where('status', 'active')->where(fn ($query) => $query->where('is_system_customer', false)->orWhereNull('is_system_customer'))->orderBy('name')->get() as $customer)
-                            <option value="{{ $customer->id }}">{{ $customer->name }} / {{ $customer->customer_type }}</option>
-                        @endforeach
-                    </select>
+                    @php $customerOptions = $this->changedCustomerOptions(); @endphp
+                    <div wire:ignore wire:key="pos-customers-{{ $this->customer_options_version }}" class="flex min-w-0 flex-1">
+                        <select wire:model="customer_id" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-navy-950">
+                            <option value="">{{ $t('Walk-in Customer') }}</option>
+                            @foreach ($customerOptions ?? [] as $customer)
+                                <option value="{{ $customer->id }}">{{ $customer->name }} / {{ $customer->customer_type }}</option>
+                            @endforeach
+                        </select>
+                    </div>
                     <button type="button" wire:click="openQuickCustomerModal" class="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-cyan-200 bg-cyan-50 text-xl font-black leading-none text-cyan-700 transition hover:border-cyan-400 hover:bg-cyan-100 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200" title="{{ $t('Create Customer') }}" aria-label="{{ $t('Create Customer') }}">
                         +
                     </button>

@@ -8,6 +8,7 @@ use App\Models\Purchase;
 use App\Models\PurchaseEmailLog;
 use App\Models\Setting;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -121,7 +122,12 @@ class PurchaseOrderEmailService
         $settings = $this->settings();
         $html = view('pdf.purchase-order', compact('purchase', 'settings'))->render();
 
+        // mPDF defaults to a folder inside vendor/, which the web server cannot write to.
+        $tempDir = storage_path('app/mpdf-temp');
+        File::ensureDirectoryExists($tempDir);
+
         $mpdf = new Mpdf([
+            'tempDir' => $tempDir,
             'mode' => 'utf-8',
             'format' => 'A4',
             'margin_top' => 14,
